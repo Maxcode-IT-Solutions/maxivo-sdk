@@ -92,6 +92,95 @@ export const PublicHelpArticleSchema = PublicHelpArticleSummarySchema.extend({
 })
 export type PublicHelpArticle = z.infer<typeof PublicHelpArticleSchema>
 
+// ---------------------------------------------------------------------------
+// Help Center questions. Answers are always the team's own Help Center text; Maxivo picks the
+// section that matches the question best.
+// ---------------------------------------------------------------------------
+
+/** How sure Maxivo is: `high` answers, `medium` offers choices (or one soft answer), `low` gives up. */
+export const ChatBandSchema = z.enum(["high", "medium", "low"])
+export type ChatBand = z.infer<typeof ChatBandSchema>
+
+export const ChatImageSchema = z.object({
+  url: z.string(),
+  alt: z.string().default(""),
+  caption: z.string().default(""),
+  width: z.number().nullable().optional(),
+  height: z.number().nullable().optional(),
+})
+export type ChatImage = z.infer<typeof ChatImageSchema>
+
+export const ChatVideoSchema = z.discriminatedUnion("provider", [
+  z.object({
+    provider: z.literal("youtube"),
+    videoId: z.string(),
+    url: z.string(),
+    thumbnail: z.string(),
+    title: z.string().default(""),
+  }),
+  z.object({ provider: z.literal("clip"), url: z.string(), caption: z.string().default("") }),
+])
+export type ChatVideo = z.infer<typeof ChatVideoSchema>
+
+/** The answer card to show: a lead-in, the matched section's text, its image and video, and a link. */
+export const ChatAnswerSchema = z.object({
+  /** Pass to `getChatAnswer` and `submitChatFeedback`. */
+  id: z.string(),
+  /** What the answer came from: `section`, `faq`, `quick_answer`, `summary`, … */
+  kind: z.string(),
+  title: z.string(),
+  heading: z.string().nullable(),
+  /** Short line to show above the text, e.g. "Here's what I found in AI credits › Buy more credits:". */
+  intro: z.string().nullable().default(null),
+  /** Plain text. Blank lines split paragraphs; lines starting with "- " are bullets. */
+  text: z.string(),
+  /** The help article the answer comes from; `url` opens it at the matching section. */
+  article: z.object({ slug: z.string(), title: z.string(), url: z.string() }).nullable(),
+  images: z.array(ChatImageSchema),
+  videos: z.array(ChatVideoSchema),
+  links: z.array(z.object({ text: z.string(), url: z.string() })),
+})
+export type ChatAnswer = z.infer<typeof ChatAnswerSchema>
+
+/** A question the user can click; pass its `id` to `getChatAnswer`. */
+export const ChatChoiceSchema = z.object({ id: z.string(), title: z.string() })
+export type ChatChoice = z.infer<typeof ChatChoiceSchema>
+
+export const ChatReplySchema = z.object({
+  /** Pass to `submitChatFeedback`. */
+  queryId: z.string(),
+  band: ChatBandSchema,
+  /** `null` when Maxivo is not sure enough: show `related` as choices, or `message`. */
+  answer: ChatAnswerSchema.nullable(),
+  /** With an answer: more questions from the same article. Without: "did you mean" choices. */
+  related: z.array(ChatChoiceSchema),
+  /** The project's fallback text when nothing matched. */
+  message: z.string().nullable(),
+})
+export type ChatReply = z.infer<typeof ChatReplySchema>
+
+export const ChatSuggestionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  kind: z.string(),
+  /** Pages the article belongs to, e.g. `["/dashboard/billing"]`: list these first on that page. */
+  screens: z.array(z.string()).optional(),
+})
+export type ChatSuggestion = z.infer<typeof ChatSuggestionSchema>
+
+export const ChatSuggestionListSchema = z.object({ suggestions: z.array(ChatSuggestionSchema) })
+export type ChatSuggestionList = z.infer<typeof ChatSuggestionListSchema>
+
+export const ChatConfigSchema = z.object({
+  /** `false` means the project switched Help Center questions off: hide the chat. */
+  enabled: z.boolean(),
+  welcomeTitle: z.string(),
+  fallbackMessage: z.string(),
+  supportHref: z.string(),
+  starterQuestions: z.array(z.string()),
+})
+export type ChatConfig = z.infer<typeof ChatConfigSchema>
+
 export const WebhookEventSchema = z.enum([
   "blog.published",
   "blog.unpublished",

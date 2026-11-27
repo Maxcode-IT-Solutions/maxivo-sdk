@@ -76,6 +76,11 @@ A complete Next.js example is in [`examples/nextjs-app-router`](examples/nextjs-
 | `listHelpArticles({ lang?, page?, pageSize?, category? })` | `{ items, page, pageSize, total }`. `category` matches either a top-level category or a subcategory slug |
 | `getHelpArticle(slug, { lang? })`                          | `PublicHelpArticle`, or `null` when not published in that language                                       |
 | `submitHelpFeedback(slug, { lang, helpful })`              | `void` — records a helpful/not-helpful vote on a published article                                       |
+| `askChat({ question, page?, lang? })`                      | `{ queryId, band, answer, related, message }`: an answer card, "did you mean" choices or the fallback    |
+| `getChatAnswer(id, { lang?, page? })`                      | Same reply for a clicked question, or `null` when it no longer exists                                    |
+| `getChatConfig()`                                          | `{ enabled, welcomeTitle, fallbackMessage, supportHref, starterQuestions }`                              |
+| `listChatSuggestions({ lang? })`                           | `{ suggestions: [{ id, title, kind, screens? }] }`, for autocomplete                                     |
+| `submitChatFeedback({ queryId, chunkId, helpful })`        | `void` — records a helpful/not-helpful vote on an answer                                                 |
 
 ### Errors
 
@@ -140,6 +145,21 @@ await maxivo.submitHelpFeedback(slug, { lang: "en", helpful: true })
 ```
 
 `category` on `listHelpArticles` and `listHelpCategories`' `items[].subcategories` both work with plain category slugs — a project that doesn't use subcategories just gets an empty `subcategories` array on every category.
+
+### Answer questions from your articles
+
+Answers users' questions from your published Help Center articles: the matching section's text, its image and video, and a link to the article. Call it from your server (it uses `MAXIVO_TOKEN`).
+
+```ts
+const reply = await maxivo.askChat({ question: "how do I buy more credits?", page: "/dashboard/billing" })
+if (reply.answer) {
+  // reply.answer.intro, .text, .images, .videos, .article.url
+} else {
+  // reply.related: "did you mean" choices (fetch one with maxivo.getChatAnswer(id)); or reply.message
+}
+```
+
+Also `getChatConfig()`, `listChatSuggestions()` and `submitChatFeedback()`. See [Help Center](./docs/help-center.md).
 
 ## SEO
 
