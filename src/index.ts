@@ -1,5 +1,11 @@
 export { createMaxivoClient } from "./client"
-export type { MaxivoClient, MaxivoClientOptions, ListBlogsParams, ListHelpArticlesParams } from "./client"
+export type {
+  MaxivoClient,
+  MaxivoClientOptions,
+  ListBlogsParams,
+  ListHelpArticlesParams,
+  AskChatParams,
+} from "./client"
 export { MaxivoError } from "./errors"
 export { signPayload, verifySignature } from "./signature"
 export type { VerifyResult } from "./signature"
@@ -21,6 +27,15 @@ export {
   PublicHelpArticleSchema,
   PublicHelpArticleListSchema,
   PublicHelpArticleSummarySchema,
+  ChatAnswerSchema,
+  ChatBandSchema,
+  ChatChoiceSchema,
+  ChatConfigSchema,
+  ChatImageSchema,
+  ChatReplySchema,
+  ChatSuggestionListSchema,
+  ChatSuggestionSchema,
+  ChatVideoSchema,
   RevalidatePayloadSchema,
   WebhookEventSchema,
 } from "./types"
@@ -37,6 +52,15 @@ export type {
   PublicHelpArticle,
   PublicHelpArticleList,
   PublicHelpArticleSummary,
+  ChatAnswer,
+  ChatBand,
+  ChatChoice,
+  ChatConfig,
+  ChatImage,
+  ChatReply,
+  ChatSuggestion,
+  ChatSuggestionList,
+  ChatVideo,
   RevalidatePayload,
   WebhookEvent,
 } from "./types"

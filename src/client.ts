@@ -1,6 +1,12 @@
 import type { z } from "zod"
 import { MaxivoError } from "./errors"
 import {
+  ChatConfigSchema,
+  ChatReplySchema,
+  ChatSuggestionListSchema,
+  type ChatConfig,
+  type ChatReply,
+  type ChatSuggestionList,
   PublicBlogListSchema,
   PublicBlogSchema,
   PublicCategoryListSchema,
@@ -52,7 +58,17 @@ export interface ListHelpArticlesParams {
   category?: string
 }
 
+export interface AskChatParams {
+  /** The user's question. Longer than 300 characters is cut by Maxivo. */
+  question: string
+  /** Path of the page the user is on, e.g. `/dashboard/billing`. Never include query strings. */
+  page?: string
+  lang?: Language
+}
+
 type Query = Record<string, string | number | undefined>
+/** A schema that parses unknown JSON into T. Its input may differ from T (fields with defaults). */
+type Schema<T> = z.ZodType<T, z.ZodTypeDef, unknown>
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -68,7 +84,7 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
   const validate = options.validate ?? process.env.NODE_ENV !== "production"
   const base = `${options.baseUrl.replace(/\/+$/, "")}/api/public/v1/projects/${encodeURIComponent(options.projectKey)}`
 
-  async function once<T>(url: URL, schema: z.ZodType<T>): Promise<T> {
+  async function once<T>(url: URL, schema: Schema<T>, fresh = false): Promise<T> {
     const init: RequestInit & { next?: MaxivoClientOptions["next"] } = {
       headers: {
         Authorization: `Bearer ${options.token}`,
@@ -77,7 +93,9 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
       },
       signal: AbortSignal.timeout(timeoutMs),
     }
-    if (options.next) init.next = options.next
+    // Chat requests are per user and per question, so they are never cached.
+    if (fresh) init.cache = "no-store"
+    else if (options.next) init.next = options.next
 
     let res: Response
     try {
@@ -120,13 +138,13 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
     return parsed.data
   }
 
-  async function request<T>(path: string, query: Query, schema: z.ZodType<T>): Promise<T> {
+  async function request<T>(path: string, query: Query, schema: Schema<T>, fresh = false): Promise<T> {
     const url = new URL(base + path)
     for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, String(value))
 
     for (let attempt = 0; ; attempt++) {
       try {
-        return await once(url, schema)
+        return await once(url, schema, fresh)
       } catch (err) {
         if (!(err instanceof MaxivoError) || !err.retryable || attempt >= retries) throw err
         await sleep(Math.min(200 * 2 ** attempt, 2_000))
@@ -135,6 +153,28 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
   }
 
   async function postOnce(url: URL, body: unknown): Promise<void> {
+    await send(url, body)
+  }
+
+  /** POSTs JSON and returns the validated JSON reply. Not retried: a question must not be asked twice. */
+  async function postJson<T>(url: URL, body: unknown, schema: Schema<T>): Promise<T> {
+    const res = await send(url, body)
+    const requestId = res.headers.get("x-request-id") ?? undefined
+    const json: unknown = await res.json()
+    if (!validate) return json as T
+    const parsed = schema.safeParse(json)
+    if (!parsed.success) {
+      throw new MaxivoError(
+        res.status,
+        "invalid_response",
+        `Unexpected response shape: ${parsed.error.issues[0]?.message ?? "unknown"}`,
+        { requestId, cause: parsed.error },
+      )
+    }
+    return parsed.data
+  }
+
+  async function send(url: URL, body: unknown): Promise<Response> {
     const init: RequestInit = {
       method: "POST",
       headers: {
@@ -144,6 +184,7 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
         "X-Maxivo-SDK": `js/${SDK_VERSION}`,
       },
       body: JSON.stringify(body),
+      cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     }
 
@@ -173,6 +214,7 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
       }
       throw new MaxivoError(res.status, code, message, { requestId })
     }
+    return res
   }
 
   return {
@@ -236,6 +278,50 @@ export function createMaxivoClient(options: MaxivoClientOptions) {
     /** Records a helpful/not-helpful vote on a published help article. */
     submitHelpFeedback(slug: string, input: { lang: string; helpful: boolean }): Promise<void> {
       return postOnce(new URL(`${base}/help/articles/${encodeURIComponent(slug)}/feedback`), input)
+    },
+
+    /**
+     * Help Center question settings. When `enabled` is `false` the project switched questions off:
+     * hide the chat.
+     */
+    getChatConfig(): Promise<ChatConfig> {
+      return request("/chat/config", {}, ChatConfigSchema, true)
+    },
+
+    /** Every Help Center question and article title, for autocomplete and starter questions. */
+    listChatSuggestions(params: { lang?: Language } = {}): Promise<ChatSuggestionList> {
+      return request("/chat/suggestions", { lang: params.lang }, ChatSuggestionListSchema, true)
+    },
+
+    /**
+     * Answers a question from the Help Center. Returns an answer card when Maxivo is sure (or sees only
+     * one likely answer), "did you mean" choices in `related` when it is not, or `message` when
+     * nothing matched. Not retried, so a question is never logged twice.
+     */
+    askChat(params: AskChatParams): Promise<ChatReply> {
+      return postJson(
+        new URL(`${base}/chat/ask`),
+        { question: params.question, page: params.page, lang: params.lang },
+        ChatReplySchema,
+      )
+    },
+
+    /**
+     * The answer for a question the user clicked (a suggestion or a "did you mean" choice), or
+     * `null` when it no longer exists (its article was unpublished).
+     */
+    async getChatAnswer(id: string, params: { lang?: Language; page?: string } = {}): Promise<ChatReply | null> {
+      try {
+        return await request("/chat/answer", { id, lang: params.lang, page: params.page }, ChatReplySchema, true)
+      } catch (err) {
+        if (err instanceof MaxivoError && err.status === 404) return null
+        throw err
+      }
+    },
+
+    /** Records a helpful/not-helpful vote on a Help Center answer. */
+    submitChatFeedback(input: { queryId: string; chunkId: string; helpful: boolean }): Promise<void> {
+      return postOnce(new URL(`${base}/chat/feedback`), input)
     },
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { createMaxivoClient, MaxivoError } from "../src"
-import { blog, helpArticle, jsonResponse } from "./fixtures"
+import { blog, chatReply, helpArticle, jsonResponse } from "./fixtures"
 
 const make = (fetch: typeof globalThis.fetch, extra: Partial<Parameters<typeof createMaxivoClient>[0]> = {}) =>
   createMaxivoClient({
@@ -189,5 +189,117 @@ describe("createMaxivoClient", () => {
       status: 404,
       code: "not_found",
     })
+  })
+})
+
+describe("Help Center questions", () => {
+  it("asks a question with POST and returns the parsed answer card", async () => {
+    const fetch = vi.fn(async () => jsonResponse(200, chatReply))
+    const reply = await make(fetch, { next: { revalidate: 60 } }).askChat({
+      question: "how to recharge credits",
+      page: "/dashboard/billing",
+      lang: "en",
+    })
+    expect(reply.answer?.intro).toBe("Here's what I found in AI credits › Buy more credits:")
+    expect(reply.answer?.videos[0]).toMatchObject({ provider: "youtube", videoId: "abc123" })
+
+    const [url, init] = fetch.mock.calls[0] as unknown as [URL, RequestInit & { next?: unknown }]
+    expect(String(url)).toBe("https://cms.test/api/public/v1/projects/nexiify/chat/ask")
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(init.body as string)).toEqual({
+      question: "how to recharge credits",
+      page: "/dashboard/billing",
+      lang: "en",
+    })
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer mxv_live_x")
+    // Chat answers are never cached, even when the client caches blogs.
+    expect(init.cache).toBe("no-store")
+    expect(init.next).toBeUndefined()
+  })
+
+  it("returns 'did you mean' choices and the fallback message without an answer", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, { ...chatReply, band: "medium", answer: null, related: [{ id: "a", title: "A?" }] }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(200, { ...chatReply, band: "low", answer: null, related: [], message: "Contact support." }),
+      )
+    const client = make(fetch)
+    expect(await client.askChat({ question: "domain not working" })).toMatchObject({
+      band: "medium",
+      answer: null,
+      related: [{ id: "a", title: "A?" }],
+    })
+    expect(await client.askChat({ question: "weather" })).toMatchObject({ band: "low", message: "Contact support." })
+  })
+
+  it("does not retry a question, so it is never logged twice", async () => {
+    const fetch = vi.fn(async () => jsonResponse(503, {}))
+    await expect(make(fetch, { retries: 3 }).askChat({ question: "hi" })).rejects.toMatchObject({ status: 503 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects an answer card with the wrong shape when validating", async () => {
+    const client = make(vi.fn(async () => jsonResponse(200, { ...chatReply, answer: { id: "x" } })))
+    await expect(client.askChat({ question: "hi" })).rejects.toMatchObject({ code: "invalid_response" })
+  })
+
+  it("passes on API errors such as questions switched off", async () => {
+    const client = make(
+      vi.fn(async () => jsonResponse(403, { error: { code: "chatbot_disabled", message: "Switched off." } })),
+    )
+    await expect(client.askChat({ question: "hi" })).rejects.toMatchObject({ status: 403, code: "chatbot_disabled" })
+  })
+
+  it("gets a clicked answer by id, uncached, and returns null once it is gone", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, chatReply))
+      .mockResolvedValueOnce(jsonResponse(404, { error: { code: "not_found", message: "gone" } }))
+    const client = make(fetch)
+    expect((await client.getChatAnswer("chk_1", { lang: "en", page: "/dashboard" }))?.answer?.id).toBe("chk_1")
+    const [url, init] = fetch.mock.calls[0] as unknown as [URL, RequestInit]
+    expect(String(url)).toBe(
+      "https://cms.test/api/public/v1/projects/nexiify/chat/answer?id=chk_1&lang=en&page=%2Fdashboard",
+    )
+    expect(init.cache).toBe("no-store")
+    expect(await client.getChatAnswer("gone")).toBeNull()
+  })
+
+  it("gets the question settings and the suggestion list", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          enabled: true,
+          welcomeTitle: "Hi!",
+          fallbackMessage: "Sorry.",
+          supportHref: "/support",
+          starterQuestions: ["How do I buy credits?"],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          suggestions: [{ id: "s1", title: "AI credits", kind: "summary", screens: ["/dashboard/billing"] }],
+        }),
+      )
+    const client = make(fetch)
+    expect((await client.getChatConfig()).starterQuestions).toEqual(["How do I buy credits?"])
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("https://cms.test/api/public/v1/projects/nexiify/chat/config")
+    const { suggestions } = await client.listChatSuggestions({ lang: "en" })
+    expect(suggestions[0]?.screens).toEqual(["/dashboard/billing"])
+    expect(String(fetch.mock.calls[1]?.[0])).toBe(
+      "https://cms.test/api/public/v1/projects/nexiify/chat/suggestions?lang=en",
+    )
+  })
+
+  it("posts answer feedback", async () => {
+    const fetch = vi.fn(async () => jsonResponse(200, { ok: true }))
+    await make(fetch).submitChatFeedback({ queryId: "q_1", chunkId: "chk_1", helpful: false })
+    const [url, init] = fetch.mock.calls[0] as unknown as [URL, RequestInit]
+    expect(String(url)).toBe("https://cms.test/api/public/v1/projects/nexiify/chat/feedback")
+    expect(JSON.parse(init.body as string)).toEqual({ queryId: "q_1", chunkId: "chk_1", helpful: false })
   })
 })

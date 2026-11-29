@@ -17,6 +17,7 @@ pnpm add @maxivo/sdk
 1. [Getting started](./getting-started.md): install, create an API token, make your first call.
 2. [Next.js guide](./nextjs.md): blog list, blog page, translated pages, metadata and sitemap.
 3. [Revalidate webhooks](./webhooks.md): refresh pages when a post is published.
+4. [Help Center](./help-center.md): show help articles and answer users' questions from them.
 
 ## Reference
 
